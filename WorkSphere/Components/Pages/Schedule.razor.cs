@@ -110,9 +110,17 @@ public partial class Schedule
 
         _repositionCalendarContextMenuOnRender = false;
 
-        var measurements = await JSRuntime.InvokeAsync<ContextMenuViewportMeasurements?>(
-            "measureCalendarContextMenuPosition",
-            _calendarContextMenuElement);
+        ContextMenuViewportMeasurements? measurements;
+        try
+        {
+            measurements = await JSRuntime.InvokeAsync<ContextMenuViewportMeasurements?>(
+                "measureCalendarContextMenuPosition",
+                _calendarContextMenuElement);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException or ObjectDisposedException)
+        {
+            return;
+        }
 
         if (measurements is null)
         {
@@ -249,7 +257,6 @@ public partial class Schedule
         }
 
         _auditRows = _auditRows.OrderBy(r => r.Date).ThenBy(r => r.Initials).ToList();
-        StateHasChanged();
     }
 
     private string Normalize(string? val) => val?.Trim().ToLower() ?? "";
@@ -870,8 +877,19 @@ public partial class Schedule
         }
 
         var fileName = $"{_currentDate:yyyy-MM}.md";
-        await JSRuntime.InvokeVoidAsync("downloadFileFromText", fileName, sb.ToString());
-        Snackbar.Add($"Exported {fileName}", Severity.Success);
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("downloadFileFromText", fileName, sb.ToString());
+            Snackbar.Add($"Exported {fileName}", Severity.Success);
+        }
+        catch (JSDisconnectedException)
+        {
+            // Circuit disconnected before download completed.
+        }
+        catch (JSException ex)
+        {
+            Snackbar.Add($"Failed to export {fileName}: {ex.Message}", Severity.Error);
+        }
     }
 
     private const double ContextMenuViewportPadding = 8;
