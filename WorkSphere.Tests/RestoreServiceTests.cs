@@ -385,7 +385,10 @@ public class RestoreServiceTests : IDisposable
                 }
             ]
         };
-        await File.WriteAllTextAsync(Path.Combine(snapDir, "backup-full.json"), JsonSerializer.Serialize(snapshot));
+        await File.WriteAllTextAsync(
+            Path.Combine(snapDir, "backup-full.json"),
+            JsonSerializer.Serialize(snapshot),
+            TestContext.Current.CancellationToken);
 
         _mockWorkLogService.Setup(s => s.GetEmployeesAsync())
             .ReturnsAsync(new List<Employee> { new() { Id = 1, Name = "Alice Smith", Initials = "AS" } });

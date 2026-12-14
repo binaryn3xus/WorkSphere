@@ -65,7 +65,7 @@ public class MigrationServiceTests : IDisposable
 | 05/05/26 |       | JG      | Work From Home (Standard)                        |
 | 05/06/26 | 09:00 | JG      | Incident Response                                |
 ";
-        await File.WriteAllTextAsync(_tempFilePath, markdownContent);
+        await File.WriteAllTextAsync(_tempFilePath, markdownContent, TestContext.Current.CancellationToken);
         
         var service = CreateService();
         var employeeMap = new Dictionary<string, int> { { "JG", 1 } };
@@ -111,7 +111,7 @@ public class MigrationServiceTests : IDisposable
 |----------|-------|---------|--------------------------------------------------|
 | 05/01/26 | 08:00 | XX      | Arrive in Office                                 |
 ";
-        await File.WriteAllTextAsync(_tempFilePath, markdownContent);
+        await File.WriteAllTextAsync(_tempFilePath, markdownContent, TestContext.Current.CancellationToken);
         var service = CreateService();
         
         // EmployeeMap does not contain "XX"
@@ -134,7 +134,7 @@ public class MigrationServiceTests : IDisposable
 | 05/01/26 | 08:00 | JG      | Unknown                                          |
 | 05/02/26 | 08:00 | JG      |                                                  |
 ";
-        await File.WriteAllTextAsync(_tempFilePath, markdownContent);
+        await File.WriteAllTextAsync(_tempFilePath, markdownContent, TestContext.Current.CancellationToken);
         var service = CreateService();
         var employeeMap = new Dictionary<string, int> { { "JG", 1 } };
 
