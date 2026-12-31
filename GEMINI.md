@@ -22,6 +22,7 @@ WorkSphere is a comprehensive work logging and employee management system built 
   - `ExportService` (`IExportService`): Generates RFC 4180 CSV exports, Markdown notes, and complete JSON database snapshots into timestamped snapshot folders (`snapshot-YYYYMMDD-HHmmss`). Also provides headless CLI execution for Kubernetes CronJobs and automated backup retention cleanup (`MaxBackupHistory`).
   - `ExportBackgroundService`: Built-in .NET `BackgroundService` that automatically runs scheduled database exports and backups via Cron expressions while the web host is running.
   - `UserTimeService` (`IUserTimeService`): Resolves the client user's local date and time via client browser cookie (`ws_tz_offset`), with fallback to configured time zone (`TimeZone` / `APP_TIMEZONE` / `TZ` environment variables) or server local time, preventing UTC calendar skew in containerized environments.
+  - `CheckInService` (`ICheckInService`): Powers automated check-ins (`POST /api/checkin` and `GET /api/checkin/status` in `Endpoints/CheckInEndpoints.cs`) for Home Assistant and other integrations. Supports API key authentication (`Integrations__ApiKey`), nearest-N-minute time rounding (default 5 min), employee resolution (Id/Initials/Name), duplicate prevention, Leave/Holiday guards, and dry-run testing.
 - **Features:**
   - **Incident Tracking:** Track incidents with ticket numbers and link them to work logs.
   - **Comp Time Tracker:** Automatically calculate comp time earned based on logs marked as "Comp Time".
@@ -29,6 +30,7 @@ WorkSphere is a comprehensive work logging and employee management system built 
   - **Data Export Hub:** Web-based and server-side exports supporting customizable CSVs, Markdown notes, and full JSON database snapshots.
   - **Data Restore & Import Hub:** Restore from server-side snapshot folders or upload `.json` / `.csv` files directly with automatic deduplication and ID remapping.
   - **Automated Scheduled Backups:** In-process scheduled backups via `ExportBackgroundService` (Cron schedule) with snapshot history retention management, as well as headless CLI `--backup` / `--export` mode for Kubernetes CronJobs.
+  - **Home Assistant Check-In API:** Minimal API endpoints (`/api/checkin`, `/api/checkin/status`) secured via `Integrations__ApiKey`, with nearest-5-minute arrival rounding, Leave/Holiday & duplicate guards, and a **Home Assistant** tab in System Tools (`/tools`) featuring a dry-run tester and ready-to-copy YAML snippets.
   - **Client Preferences:** LocalStorage persistence for selected theme (Dark/Light mode) and preferred employee auto-selection on quick logging.
 
 ---

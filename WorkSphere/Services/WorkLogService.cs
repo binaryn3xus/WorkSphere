@@ -174,10 +174,11 @@ public class WorkLogService : IWorkLogService
         _logger.LogInformation("Adding work log for employee {EmployeeId}: {MainCategory}/{SubCategory}", log.EmployeeId, log.MainCategory, log.SubCategory);
         const string sql = @"
             INSERT INTO WorkLogs (LogDate, LogTime, EmployeeId, MainCategory, SubCategory, Details, OriginalDetails, IncidentId, EarnsCompTime, UsesCompTime, Hours)
-            VALUES (@LogDate, @LogTime, @EmployeeId, @MainCategory, @SubCategory, @Details, @OriginalDetails, @IncidentId, @EarnsCompTime, @UsesCompTime, @Hours)";
+            VALUES (@LogDate, @LogTime, @EmployeeId, @MainCategory, @SubCategory, @Details, @OriginalDetails, @IncidentId, @EarnsCompTime, @UsesCompTime, @Hours)
+            RETURNING Id";
         
         using var connection = CreateConnection();
-        await connection.ExecuteAsync(sql, log);
+        log.Id = await connection.ExecuteScalarAsync<int>(sql, log);
     }
 
     public async Task<HolidayCreateResult> CreateCompanyHolidayAsync(HolidayCreateRequest request)

@@ -1,12 +1,17 @@
 @page "/tools"
 @using WorkSphere.Services
 @using WorkSphere.Models
+@using Microsoft.Extensions.Options
 @using System.Text
 @using System.IO
 @inject IRestoreService RestoreService
 @inject IWorkLogService WorkLogService
 @inject IExportService ExportService
+@inject ICheckInService CheckInService
+@inject IUserTimeService UserTimeService
 @inject BackupSchedulerState SchedulerState
+@inject CheckInIntegrationState CheckInState
+@inject IOptions<IntegrationsOptions> IntegrationsOptionsAccessor
 @inject IConfiguration Configuration
 @inject ISnackbar Snackbar
 @inject IJSRuntime JSRuntime
@@ -543,6 +548,268 @@ spec:
             </MudItem>
         </MudGrid>
     </MudTabPanel>
+
+    <!-- Tab 5: Home Assistant & Check-In API -->
+    <MudTabPanel Text="Home Assistant" Icon="@Icons.Material.Filled.Home" Class="pa-4">
+        <MudStack Spacing="4">
+            <!-- API Status Summary -->
+            <MudCard Elevation="1">
+                <MudCardContent>
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap gap-3">
+                        <div>
+                            <MudText Typo="Typo.h6">Home Assistant Check-In API</MudText>
+                            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                Automated arrival logging via <code>POST /api/checkin</code> and <code>GET /api/checkin/status</code> with nearest-minute rounding, deduplication, and Leave/Holiday guards.
+                            </MudText>
+                        </div>
+                        <MudChip T="string"
+                                 Color="@(_isApiConfigured ? Color.Success : Color.Warning)"
+                                 Size="Size.Small"
+                                 Variant="Variant.Filled">
+                            @(_isApiConfigured ? "API Enabled (Key Configured)" : "API Disabled (Set Integrations:ApiKey)")
+                        </MudChip>
+                    </MudStack>
+
+                    <MudDivider Class="my-3" />
+
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Class="flex-wrap gap-4">
+                        <div class="d-flex align-center">
+                            <MudText Typo="Typo.caption" Class="me-2 text-muted">Time Rounding:</MudText>
+                            <MudChip T="string" Color="Color.Info" Size="Size.Small" Variant="Variant.Outlined">
+                                @(_integrationsOptions.DefaultRoundToMinutes > 0 ? $"Nearest {_integrationsOptions.DefaultRoundToMinutes} min" : "Disabled")
+                            </MudChip>
+                        </div>
+
+                        <div class="d-flex align-center">
+                            <MudText Typo="Typo.caption" Class="me-2 text-muted">Server Time Zone:</MudText>
+                            <MudChip T="string" Color="Color.Default" Size="Size.Small" Variant="Variant.Outlined">
+                                @UserTimeService.GetTimeZone().Id
+                            </MudChip>
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(_integrationsOptions.DefaultEmployee))
+                        {
+                            <div class="d-flex align-center">
+                                <MudText Typo="Typo.caption" Class="me-2 text-muted">Default Employee:</MudText>
+                                <MudChip T="string" Color="Color.Default" Size="Size.Small" Variant="Variant.Outlined">
+                                    @_integrationsOptions.DefaultEmployee
+                                </MudChip>
+                            </div>
+                        }
+
+                        @if (CheckInState.LastCheckInUtc.HasValue)
+                        {
+                            <div class="d-flex align-center">
+                                <MudText Typo="Typo.caption" Class="me-1 text-muted">Last Check-In:</MudText>
+                                <MudText Typo="Typo.body2">
+                                    @CheckInState.LastCheckInUtc.Value.ToString("yyyy-MM-dd HH:mm") UTC — @CheckInState.LastEmployee (@CheckInState.LastOutcome)
+                                </MudText>
+                            </div>
+                        }
+                    </MudStack>
+
+                    @if (!_isApiConfigured)
+                    {
+                        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-3">
+                            Set the <code>Integrations__ApiKey</code> environment variable (e.g., from a Kubernetes Secret) to enable external requests. The Dry-Run tester below works locally even before setting a key.
+                        </MudAlert>
+                    }
+                </MudCardContent>
+            </MudCard>
+
+            <MudGrid>
+                <!-- Left Column: Dry-Run Simulator & Config Reference -->
+                <MudItem xs="12" md="5">
+                    <MudStack Spacing="4">
+                        <MudCard Elevation="1">
+                            <MudCardHeader>
+                                <CardHeaderContent>
+                                    <MudText Typo="Typo.h6">Dry-Run Check-In Tester</MudText>
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                        Preview rounding, duplicate protection, and Leave/Holiday checks without writing to the database.
+                                    </MudText>
+                                </CardHeaderContent>
+                            </MudCardHeader>
+                            <MudCardContent>
+                                <MudStack Spacing="3">
+                                    <MudSelect T="string" Label="Employee" @bind-Value="_haEmployeeName" Variant="Variant.Outlined" Dense="true">
+                                        @foreach (var emp in _employees)
+                                        {
+                                            <MudSelectItem Value="@emp.Name">@emp.Name (@emp.Initials)</MudSelectItem>
+                                        }
+                                    </MudSelect>
+
+                                    <MudSelect T="string" Label="Status" @bind-Value="_haTestStatus" Variant="Variant.Outlined" Dense="true">
+                                        <MudSelectItem Value="@("In-Office")">In-Office (Work Arrival)</MudSelectItem>
+                                        <MudSelectItem Value="@("Work From Home")">Work From Home (WFH)</MudSelectItem>
+                                        <MudSelectItem Value="@("Remote Location")">Remote Location</MudSelectItem>
+                                        <MudSelectItem Value="@("PTO")">Leave — PTO</MudSelectItem>
+                                        <MudSelectItem Value="@("Sick Day")">Leave — Sick Day</MudSelectItem>
+                                        <MudSelectItem Value="@("Comp Day")">Leave — Comp Day</MudSelectItem>
+                                    </MudSelect>
+
+                                    <MudTextField T="string"
+                                                  Label="Custom Details (Optional)"
+                                                  @bind-Value="_haTestDetails"
+                                                  Placeholder="Leave blank for status default"
+                                                  Variant="Variant.Outlined"
+                                                  Margin="Margin.Dense" />
+
+                                    <MudCheckBox T="bool" @bind-Value="_haTestSkipWeekends" Label="Skip weekends" Color="Color.Primary" Dense="true" />
+
+                                    <MudStack Row="true" Spacing="2" Class="flex-wrap">
+                                        <MudButton Variant="Variant.Filled"
+                                                   Color="Color.Primary"
+                                                   StartIcon="@Icons.Material.Filled.PlayArrow"
+                                                   OnClick="RunDryRunCheckInAsync"
+                                                   Disabled="@(_isTestingCheckIn || string.IsNullOrWhiteSpace(_haEmployeeName))">
+                                            Run Dry-Run
+                                        </MudButton>
+                                        <MudButton Variant="Variant.Outlined"
+                                                   Color="Color.Info"
+                                                   StartIcon="@Icons.Material.Filled.FactCheck"
+                                                   OnClick="CheckTodayStatusAsync"
+                                                   Disabled="@(_isTestingCheckIn || string.IsNullOrWhiteSpace(_haEmployeeName))">
+                                            Check Today's Status
+                                        </MudButton>
+                                    </MudStack>
+
+                                    @if (_haDryRunResult != null)
+                                    {
+                                        <MudAlert Severity="@(_haDryRunResult.Success ? (_haDryRunResult.Outcome == "dry_run" ? Severity.Success : Severity.Info) : Severity.Error)"
+                                                  Variant="Variant.Outlined"
+                                                  Dense="true">
+                                            <div><strong>Outcome:</strong> <code>@_haDryRunResult.Outcome</code></div>
+                                            <div>@_haDryRunResult.Message</div>
+                                            @if (_haDryRunResult.LogDate.HasValue)
+                                            {
+                                                <div class="mt-1">
+                                                    <strong>Resolved:</strong> @_haDryRunResult.LogDate.Value.ToString("yyyy-MM-dd")
+                                                    @(_haDryRunResult.LogTime.HasValue ? $"at {_haDryRunResult.LogTime.Value:HH:mm}" : "(All Day)")
+                                                    — @_haDryRunResult.MainCategory / @_haDryRunResult.SubCategory
+                                                </div>
+                                            }
+                                        </MudAlert>
+                                    }
+
+                                    @if (_haStatusResult != null)
+                                    {
+                                        <MudAlert Severity="@(_haStatusResult.Success ? Severity.Info : Severity.Error)"
+                                                  Variant="Variant.Outlined"
+                                                  Dense="true">
+                                            @if (_haStatusResult.Success)
+                                            {
+                                                <div>
+                                                    <strong>@_haStatusResult.EmployeeName (@_haStatusResult.Date.ToString("yyyy-MM-dd")):</strong>
+                                                    @(_haStatusResult.HasLoggedToday ? $"Logged ({_haStatusResult.CurrentStatus})" : "No logs recorded yet today")
+                                                </div>
+                                                <div>
+                                                    <code>hasLoggedToday=@_haStatusResult.HasLoggedToday.ToString().ToLowerInvariant()</code>,
+                                                    <code>hasWorkLog=@_haStatusResult.HasWorkLog.ToString().ToLowerInvariant()</code>,
+                                                    <code>isOnLeave=@_haStatusResult.IsOnLeave.ToString().ToLowerInvariant()</code>
+                                                </div>
+                                            }
+                                            else
+                                            {
+                                                <div>@_haStatusResult.Message</div>
+                                            }
+                                        </MudAlert>
+                                    }
+                                </MudStack>
+                            </MudCardContent>
+                        </MudCard>
+
+                        <MudCard Elevation="1">
+                            <MudCardHeader>
+                                <CardHeaderContent>
+                                    <MudText Typo="Typo.h6">Kubernetes / Environment Settings</MudText>
+                                </CardHeaderContent>
+                            </MudCardHeader>
+                            <MudCardContent>
+                                <MudSimpleTable Dense="true" Bordered="true" Elevation="0">
+                                    <thead>
+                                        <tr>
+                                            <th>Environment Variable</th>
+                                            <th>Purpose</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr>
+                                            <td><code>Integrations__ApiKey</code></td>
+                                            <td>Shared secret in <code>X-Api-Key</code> or <code>Bearer</code> header (store in K8s Secret)</td>
+                                        </tr>
+                                        <tr>
+                                            <td><code>Integrations__DefaultRoundToMinutes</code></td>
+                                            <td>Nearest-minute rounding interval (default: <code>5</code>, <code>0</code> disables)</td>
+                                        </tr>
+                                        <tr>
+                                            <td><code>Integrations__DefaultEmployee</code></td>
+                                            <td>Optional fallback employee Id, Initials, or Name</td>
+                                        </tr>
+                                        <tr>
+                                            <td><code>TZ</code></td>
+                                            <td>Local time zone for server timestamps (e.g., <code>America/New_York</code>)</td>
+                                        </tr>
+                                    </tbody>
+                                </MudSimpleTable>
+                            </MudCardContent>
+                        </MudCard>
+                    </MudStack>
+                </MudItem>
+
+                <!-- Right Column: Home Assistant YAML Snippets -->
+                <MudItem xs="12" md="7">
+                    <MudCard Elevation="1">
+                        <MudCardHeader>
+                            <CardHeaderContent>
+                                <MudText Typo="Typo.h6">Home Assistant Configuration & Automations</MudText>
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                    Ready-to-paste YAML for in-cluster Kubernetes connectivity, automatic In-Office geofencing, and 1-tap WFH confirmation.
+                                </MudText>
+                            </CardHeaderContent>
+                        </MudCardHeader>
+                        <MudCardContent>
+                            <MudStack Spacing="3">
+                                <MudTextField T="string"
+                                              Label="WorkSphere Internal Service URL"
+                                              @bind-Value="_haBaseUrl"
+                                              Variant="Variant.Outlined"
+                                              Margin="Margin.Dense"
+                                              HelperText="In-cluster K8s Service URL (e.g. http://worksphere.<namespace>.svc.cluster.local:8080)" />
+
+                                <!-- Snippet 1: configuration.yaml -->
+                                <div>
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-1">
+                                        <MudText Typo="Typo.subtitle2" Color="Color.Primary">1. configuration.yaml (REST Command & Today Sensor)</MudText>
+                                        <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ContentCopy" OnClick="@(() => CopySnippetAsync(GetHaConfigYaml(), "configuration.yaml snippet"))">Copy</MudButton>
+                                    </MudStack>
+                                    <pre class="pa-3 rounded" style="font-family: monospace; font-size: 0.78rem; overflow-x: auto; max-height: 260px; background-color: var(--mud-palette-background-grey);">@GetHaConfigYaml()</pre>
+                                </div>
+
+                                <!-- Snippet 2: In-Office Automation -->
+                                <div>
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-1">
+                                        <MudText Typo="Typo.subtitle2" Color="Color.Primary">2. Automation: Automatic In-Office Arrival (Geofence)</MudText>
+                                        <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ContentCopy" OnClick="@(() => CopySnippetAsync(GetHaOfficeAutomationYaml(), "In-Office automation"))">Copy</MudButton>
+                                    </MudStack>
+                                    <pre class="pa-3 rounded" style="font-family: monospace; font-size: 0.78rem; overflow-x: auto; max-height: 240px; background-color: var(--mud-palette-background-grey);">@GetHaOfficeAutomationYaml()</pre>
+                                </div>
+
+                                <!-- Snippet 3: WFH Option C Actionable Notification -->
+                                <div>
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-1">
+                                        <MudText Typo="Typo.subtitle2" Color="Color.Primary">3. Automation: WFH 1-Tap Actionable Confirmation (Safe Multi-Day)</MudText>
+                                        <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ContentCopy" OnClick="@(() => CopySnippetAsync(GetHaWfhAutomationYaml(), "WFH confirmation automation"))">Copy</MudButton>
+                                    </MudStack>
+                                    <pre class="pa-3 rounded" style="font-family: monospace; font-size: 0.78rem; overflow-x: auto; max-height: 300px; background-color: var(--mud-palette-background-grey);">@GetHaWfhAutomationYaml()</pre>
+                                </div>
+                            </MudStack>
+                        </MudCardContent>
+                    </MudCard>
+                </MudItem>
+            </MudGrid>
+        </MudStack>
+    </MudTabPanel>
 </MudTabs>
 
 @code {
@@ -570,11 +837,27 @@ spec:
     private string _defaultExportDir = "Exports";
     private int? _maxBackupHistory;
 
+    private IntegrationsOptions _integrationsOptions = new();
+    private bool _isApiConfigured;
+    private string _haEmployeeName = string.Empty;
+    private string _haTestStatus = "In-Office";
+    private string? _haTestDetails;
+    private bool _haTestSkipWeekends;
+    private bool _isTestingCheckIn;
+    private CheckInResult? _haDryRunResult;
+    private CheckInStatusResult? _haStatusResult;
+    private string _haBaseUrl = "http://worksphere.default.svc.cluster.local:8080";
+
     protected override async Task OnInitializedAsync()
     {
         _employees = (await WorkLogService.GetEmployeesAsync()).ToList();
         _defaultExportDir = ExportService.GetDefaultExportDirectory();
         _maxBackupHistory = Configuration.GetValue<int?>("Export:ScheduledBackup:MaxBackupHistory");
+        _integrationsOptions = IntegrationsOptionsAccessor.Value;
+        _isApiConfigured = !string.IsNullOrWhiteSpace(_integrationsOptions.ApiKey);
+        _haEmployeeName = !string.IsNullOrWhiteSpace(_integrationsOptions.DefaultEmployee)
+            ? _integrationsOptions.DefaultEmployee
+            : _employees.FirstOrDefault()?.Name ?? "Joshua";
         RefreshSnapshots();
     }
 
@@ -870,4 +1153,202 @@ spec:
         }
         return $"{dblBytes:0.##} {suffixes[i]}";
     }
+
+    private async Task RunDryRunCheckInAsync()
+    {
+        _isTestingCheckIn = true;
+        try
+        {
+            _haDryRunResult = await CheckInService.CheckInAsync(new CheckInRequest
+            {
+                Employee = _haEmployeeName,
+                Status = _haTestStatus,
+                Details = _haTestDetails,
+                SkipWeekends = _haTestSkipWeekends,
+                DryRun = true
+            });
+        }
+        catch (Exception ex)
+        {
+            _haDryRunResult = CheckInResult.Fail(CheckInErrorCode.InvalidRequest, ex.Message);
+        }
+        finally
+        {
+            _isTestingCheckIn = false;
+        }
+    }
+
+    private async Task CheckTodayStatusAsync()
+    {
+        _isTestingCheckIn = true;
+        try
+        {
+            _haStatusResult = await CheckInService.GetStatusAsync(_haEmployeeName);
+        }
+        catch (Exception ex)
+        {
+            _haStatusResult = CheckInStatusResult.Fail(CheckInErrorCode.InvalidRequest, ex.Message);
+        }
+        finally
+        {
+            _isTestingCheckIn = false;
+        }
+    }
+
+    private async Task CopySnippetAsync(string content, string label)
+    {
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("copyTextToClipboard", content);
+            Snackbar.Add($"Copied {label} to clipboard.", Severity.Success);
+        }
+        catch
+        {
+            Snackbar.Add("Could not access clipboard. Please copy manually.", Severity.Warning);
+        }
+    }
+
+    private string CleanBaseUrl => string.IsNullOrWhiteSpace(_haBaseUrl)
+        ? "http://worksphere.default.svc.cluster.local:8080"
+        : _haBaseUrl.Trim().TrimEnd('/');
+
+    private string SelectedEmployeeOrPlaceholder => string.IsNullOrWhiteSpace(_haEmployeeName)
+        ? "Joshua"
+        : _haEmployeeName.Trim();
+
+    private string GetHaConfigYaml() => $$$"""
+# Inject WORKSPHERE_API_KEY into both WorkSphere (as Integrations__ApiKey)
+# and Home Assistant (as WORKSPHERE_API_KEY) from the same secret (e.g., ESO + Azure Key Vault).
+
+rest_command:
+  worksphere_checkin:
+    url: "{{{CleanBaseUrl}}}/api/checkin"
+    method: POST
+    headers:
+      X-Api-Key: !env_var WORKSPHERE_API_KEY
+      Content-Type: "application/json"
+    payload: >-
+      {
+        "employee": "{{ employee | default('{{{SelectedEmployeeOrPlaceholder}}}') }}",
+        "status": "{{ status | default('In-Office') }}",
+        {% if details is defined and details %}"details": "{{ details }}",{% endif %}
+        {% if timestamp is defined and timestamp %}"timestamp": "{{ timestamp }}",{% endif %}
+        "skipIfLoggedToday": true,
+        "skipIfOnLeave": true,
+        "skipWeekends": {{ skip_weekends | default(false) | lower }}
+      }
+
+rest:
+  - resource: "{{{CleanBaseUrl}}}/api/checkin/status?employee={{{Uri.EscapeDataString(SelectedEmployeeOrPlaceholder)}}}"
+    scan_interval: 300
+    headers:
+      X-Api-Key: !env_var WORKSPHERE_API_KEY
+    sensor:
+      - name: "WorkSphere Today"
+        value_template: "{{ value_json.currentStatus | default('Not Logged') }}"
+        json_attributes:
+          - hasLoggedToday
+          - hasWorkLog
+          - isOnLeave
+          - currentStatus
+          - date
+""";
+
+    private string GetHaOfficeAutomationYaml() => $$$"""
+alias: "WorkSphere - Auto Check-In at Work"
+mode: single
+triggers:
+  - trigger: zone
+    entity_id: person.your_name
+    zone: zone.work
+    event: enter
+conditions:
+  - condition: state
+    entity_id: binary_sensor.workday_sensor
+    state: "on"
+  - condition: time
+    after: "06:00:00"
+    before: "11:30:00"
+actions:
+  - delay: "00:02:00"
+  - condition: zone
+    entity_id: person.your_name
+    zone: zone.work
+  - action: rest_command.worksphere_checkin
+    data:
+      employee: "{{{SelectedEmployeeOrPlaceholder}}}"
+      status: "In-Office"
+      details: "Work Arrival"
+""";
+
+    private string GetHaWfhAutomationYaml() => $$$"""
+alias: "WorkSphere - WFH 1-Tap Confirmation"
+mode: single
+triggers:
+  # Trigger on office motion/desk wake OR a workday morning time check
+  - trigger: time
+    at: "08:30:00"
+conditions:
+  - condition: state
+    entity_id: binary_sensor.workday_sensor
+    state: "on"
+  - condition: state
+    entity_id: person.your_name
+    state: "home"
+  - condition: template
+    value_template: "{{ not state_attr('sensor.worksphere_today', 'hasLoggedToday') }}"
+actions:
+  - variables:
+      detected_at: "{{ now().isoformat() }}"
+      action_wfh: "{{ 'WS_WFH_' ~ context.id }}"
+      action_sick: "{{ 'WS_SICK_' ~ context.id }}"
+      action_pto: "{{ 'WS_PTO_' ~ context.id }}"
+  - action: notify.mobile_app_your_phone
+    data:
+      title: "WorkSphere Check-In"
+      message: "Working from home today? (Detected at {{ now().strftime('%H:%M') }})"
+      data:
+        actions:
+          - action: "{{ action_wfh }}"
+            title: "Log WFH"
+          - action: "{{ action_sick }}"
+            title: "Log Sick"
+          - action: "{{ action_pto }}"
+            title: "Log PTO"
+  - wait_for_trigger:
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ action_wfh }}"
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ action_sick }}"
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ action_pto }}"
+    timeout: "02:00:00"
+    continue_on_timeout: false
+  - choose:
+      - conditions: "{{ wait.trigger.event.data.action == action_wfh }}"
+        sequence:
+          - action: rest_command.worksphere_checkin
+            data:
+              employee: "{{{SelectedEmployeeOrPlaceholder}}}"
+              status: "Work From Home"
+              timestamp: "{{ detected_at }}"
+      - conditions: "{{ wait.trigger.event.data.action == action_sick }}"
+        sequence:
+          - action: rest_command.worksphere_checkin
+            data:
+              employee: "{{{SelectedEmployeeOrPlaceholder}}}"
+              status: "Sick Day"
+      - conditions: "{{ wait.trigger.event.data.action == action_pto }}"
+        sequence:
+          - action: rest_command.worksphere_checkin
+            data:
+              employee: "{{{SelectedEmployeeOrPlaceholder}}}"
+              status: "PTO"
+""";
 }

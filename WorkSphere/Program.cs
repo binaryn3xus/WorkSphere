@@ -1,5 +1,7 @@
 using MudBlazor.Services;
 using WorkSphere.Components;
+using WorkSphere.Endpoints;
+using WorkSphere.Models;
 using WorkSphere.Services;
 using WorkSphere.Data;
 using Serilog;
@@ -39,6 +41,9 @@ try
     builder.Services.AddSingleton<WorkSphere.Models.BackupSchedulerState>();
     builder.Services.AddHostedService<ExportBackgroundService>();
     builder.Services.AddScoped<WorkSphere.Tools.LogAuditTool>();
+    builder.Services.Configure<IntegrationsOptions>(builder.Configuration.GetSection(IntegrationsOptions.SectionName));
+    builder.Services.AddSingleton<CheckInIntegrationState>();
+    builder.Services.AddScoped<ICheckInService, CheckInService>();
 
     var app = builder.Build();
 
@@ -101,6 +106,7 @@ try
     app.UseAntiforgery();
 
     app.MapStaticAssets();
+    app.MapCheckInEndpoints();
     app.MapRazorComponents<App>()
         .AddInteractiveServerRenderMode();
 
